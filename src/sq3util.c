@@ -117,13 +117,13 @@ void Sq3PurgeArea(s_area * area, long * oldmsgs, long * purged)
         return;
     }
 
-    Sqlite_LastreadRange(mh, &min_lr, &max_lr);
-
     if(MsgLock(mh) != 0)
     {
         MsgCloseArea(mh);
         return;
     }
+
+    Sqlite_LastreadRange(mh, &min_lr, &max_lr);
 
     num_msg  = MsgGetNumMsg(mh);
     *oldmsgs = (long)num_msg;
