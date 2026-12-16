@@ -3,6 +3,7 @@
  *      SQLite3 (.sq3) area operations via SMAPI.
  */
 
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,6 +12,7 @@
 
 #include <huskylib/compiler.h>
 #include <huskylib/huskylib.h>
+#include <huskylib/cvtdate.h>
 #include <huskylib/strext.h>
 #include <smapi/msgapi.h>
 #include <smapi/api_sq3.h>
@@ -68,8 +70,9 @@ static int sq3_check_supported(const s_area * area)
 unsigned int Sq3SortArea(s_area * area)
 {
     HAREA mh;
-    dword min_lr = 0;
-    dword max_lr = 0;
+    dword min_lr    = 0;
+    dword max_lr    = 0;
+    dword after_uid = 0;
     unsigned int sorted = 0;
 
     if(!sq3_check_supported(area))
@@ -85,7 +88,8 @@ unsigned int Sq3SortArea(s_area * area)
     }
 
     Sqlite_LastreadRange(mh, &min_lr, &max_lr);
-    Sqlite_SortUnread(mh, max_lr, &sorted);
+    after_uid = (mh->high_water > max_lr) ? mh->high_water : max_lr;
+    Sqlite_SortUnread(mh, after_uid, &sorted);
     MsgCloseArea(mh);
     return sorted;
 }
@@ -96,7 +100,7 @@ void Sq3PurgeArea(s_area * area, long * oldmsgs, long * purged)
     dword min_lr = 0;
     dword max_lr = 0;
     dword num_msg, i, cur_msgn;
-    dword curtime = (dword)time(NULL);
+    dword curtime = (dword)(time(NULL) + gettz());
 
     *oldmsgs = 0;
     *purged  = 0;
@@ -114,7 +118,13 @@ void Sq3PurgeArea(s_area * area, long * oldmsgs, long * purged)
     }
 
     Sqlite_LastreadRange(mh, &min_lr, &max_lr);
-    MsgLock(mh);
+
+    if(MsgLock(mh) != 0)
+    {
+        MsgCloseArea(mh);
+        return;
+    }
+
     num_msg  = MsgGetNumMsg(mh);
     *oldmsgs = (long)num_msg;
 
@@ -125,6 +135,12 @@ void Sq3PurgeArea(s_area * area, long * oldmsgs, long * purged)
         int kill_it = 0;
 
         if(Sqlite_GetHdr(mh, cur_msgn, &hdr) != 0)
+        {
+            cur_msgn++;
+            continue;
+        }
+
+        if(hdr.Attribute & JMSG_LOCKED)
         {
             cur_msgn++;
             continue;
@@ -149,9 +165,10 @@ void Sq3PurgeArea(s_area * area, long * oldmsgs, long * purged)
         }
         else if(area->purge)
         {
+            unsigned long max_age = (unsigned long)area->purge * 86400UL;
             msgtime = (hdr.Attribute & JMSG_LOCAL) ? hdr.DateWritten : hdr.DateProcessed;
 
-            if(curtime > msgtime && (dword)(curtime - msgtime) > (area->purge * 24 * 60 * 60))
+            if(curtime > msgtime && (unsigned long)(curtime - msgtime) > max_age)
             {
                 kill_it = 1;
             }
@@ -212,16 +229,43 @@ typedef struct
     dword  reply_to;
     dword  reply_1st;
     dword  reply_next;
+    dword  last_reply_idx;
     dword  old_to;
     dword  old_1st;
     dword  old_next;
 } sq3_link_node_t;
 
+static dword sq3_hash_u32(dword v)
+{
+    v ^= v >> 16;
+    v *= 0x45d9f3bUL;
+    v ^= v >> 16;
+    return v;
+}
+
+static dword sq3_hash_str_ci(const char * s)
+{
+    dword h = 2166136261UL;
+    const unsigned char * p = (const unsigned char *)s;
+
+    while(*p)
+    {
+        unsigned char c = (unsigned char)tolower(*p++);
+        h ^= (dword)c;
+        h *= 16777619UL;
+    }
+
+    return h;
+}
+
 void Sq3LinkArea(s_area * area)
 {
     HAREA mh;
-    dword n, i, j;
+    dword n, i;
     sq3_link_node_t * nodes;
+    dword * htab;
+    size_t ht_cap = 16;
+    size_t ht_mask;
 
     linkmsgs = 0;
 
@@ -230,10 +274,16 @@ void Sq3LinkArea(s_area * area)
         return;
     }
 
-    mh       = MsgOpenArea((byte *)area->fileName, MSGAREA_NORMAL, MSGTYPE_SQLITE);
+    mh = MsgOpenArea((byte *)area->fileName, MSGAREA_NORMAL, MSGTYPE_SQLITE);
 
     if(!mh)
     {
+        return;
+    }
+
+    if(MsgLock(mh) != 0)
+    {
+        MsgCloseArea(mh);
         return;
     }
 
@@ -241,21 +291,34 @@ void Sq3LinkArea(s_area * area)
 
     if(n < 2)
     {
+        MsgUnlock(mh);
         MsgCloseArea(mh);
         return;
     }
 
-    nodes = (sq3_link_node_t *)calloc(n, sizeof(sq3_link_node_t));
-
-    if(!nodes)
+    while(ht_cap < (size_t)n * 2 && ht_cap <= ((size_t)-1) / 2)
     {
+        ht_cap <<= 1;
+    }
+
+    ht_mask = ht_cap - 1;
+    nodes   = (sq3_link_node_t *)calloc(n, sizeof(sq3_link_node_t));
+    htab    = (dword *)calloc(ht_cap, sizeof(dword));
+
+    if(!nodes || !htab)
+    {
+        free(htab);
+        free(nodes);
+        MsgUnlock(mh);
         MsgCloseArea(mh);
         return;
     }
 
+    /* Pass 1: read headers/kludges and populate open-addressed hash table */
     for(i = 0; i < n; i++)
     {
         JAMHDR hdr;
+        int has_msgid;
 
         if(Sqlite_GetHdr(mh, i + 1, &hdr) != 0)
         {
@@ -274,78 +337,96 @@ void Sq3LinkArea(s_area * area)
             nodes[i].msgid = Sqlite_GetKludge(mh, i + 1, JAMSFLD_MSGID);
             nodes[i].reply = Sqlite_GetKludge(mh, i + 1, JAMSFLD_REPLYID);
         }
+
+        has_msgid = jam_by_crc ? (nodes[i].msgid_crc != 0xFFFFFFFFUL) : (nodes[i].msgid != NULL);
+
+        if(has_msgid)
+        {
+            dword h     = jam_by_crc ? sq3_hash_u32(nodes[i].msgid_crc)
+                                     : sq3_hash_str_ci(nodes[i].msgid);
+            size_t slot = (size_t)h & ht_mask;
+
+            while(htab[slot] != 0)
+            {
+                slot = (slot + 1) & ht_mask;
+            }
+
+            htab[slot] = i + 1;
+        }
     }
 
+    /* Pass 2: resolve reply parents in O(1) expected time and append to tail */
     for(i = 0; i < n; i++)
     {
-        int has_reply = jam_by_crc ? (nodes[i].reply_crc != 0xFFFFFFFFUL) : (nodes[i].reply != NULL);
+        int has_reply;
+        dword h;
+        size_t slot;
+
+        if(nodes[i].uid == 0)
+        {
+            continue;
+        }
+
+        has_reply = jam_by_crc ? (nodes[i].reply_crc != 0xFFFFFFFFUL) : (nodes[i].reply != NULL);
 
         if(!has_reply)
         {
             continue;
         }
 
-        for(j = 0; j < n; j++)
+        h    = jam_by_crc ? sq3_hash_u32(nodes[i].reply_crc)
+                          : sq3_hash_str_ci(nodes[i].reply);
+        slot = (size_t)h & ht_mask;
+
+        while(htab[slot] != 0)
         {
+            dword j = htab[slot] - 1;
             int match;
 
-            if(i == j)
+            if(j != i)
             {
-                continue;
-            }
-
-            if(jam_by_crc)
-            {
-                match = (nodes[j].msgid_crc != 0xFFFFFFFFUL &&
-                         nodes[j].msgid_crc == nodes[i].reply_crc);
-            }
-            else
-            {
-                match = (nodes[j].msgid != NULL &&
-                         stricmp(nodes[j].msgid, nodes[i].reply) == 0);
-            }
-
-            if(match)
-            {
-                nodes[i].reply_to = nodes[j].uid;
-
-                if(nodes[j].reply_1st == 0)
+                if(jam_by_crc)
                 {
-                    nodes[j].reply_1st = nodes[i].uid;
+                    match = (nodes[j].msgid_crc == nodes[i].reply_crc);
                 }
                 else
                 {
-                    dword cur = nodes[j].reply_1st;
-                    dword k;
-
-                    for(k = 0; k < n; k++)
-                    {
-                        if(nodes[k].uid == cur)
-                        {
-                            if(nodes[k].reply_next == 0)
-                            {
-                                nodes[k].reply_next = nodes[i].uid;
-                                break;
-                            }
-
-                            cur = nodes[k].reply_next;
-                            k   = (dword)-1;
-                        }
-                    }
+                    match = (nodes[j].msgid != NULL &&
+                             stricmp(nodes[j].msgid, nodes[i].reply) == 0);
                 }
 
-                break;
+                if(match)
+                {
+                    nodes[i].reply_to = nodes[j].uid;
+
+                    if(nodes[j].reply_1st == 0)
+                    {
+                        nodes[j].reply_1st      = nodes[i].uid;
+                        nodes[j].last_reply_idx = i;
+                    }
+                    else
+                    {
+                        nodes[nodes[j].last_reply_idx].reply_next = nodes[i].uid;
+                        nodes[j].last_reply_idx                   = i;
+                    }
+
+                    break;
+                }
             }
+
+            slot = (slot + 1) & ht_mask;
         }
     }
 
-    MsgLock(mh);
+    free(htab);
 
+    /* Pass 3: persist modified reply links under the same lock */
     for(i = 0; i < n; i++)
     {
-        if(nodes[i].reply_to != nodes[i].old_to ||
-           nodes[i].reply_1st != nodes[i].old_1st ||
-           nodes[i].reply_next != nodes[i].old_next)
+        if(nodes[i].uid != 0 &&
+           (nodes[i].reply_to != nodes[i].old_to ||
+            nodes[i].reply_1st != nodes[i].old_1st ||
+            nodes[i].reply_next != nodes[i].old_next))
         {
             if(Sqlite_WriteReplyLinks(mh, i + 1,
                                       nodes[i].reply_to,

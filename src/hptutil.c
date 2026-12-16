@@ -451,6 +451,8 @@ int main(int argc, char * argv[])
                     {
                         packAreas(config);
                     }
+
+                    MsgCloseApi();
                 }
             }
 
