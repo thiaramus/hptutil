@@ -18,6 +18,8 @@
 
 #include <sq3util.h>
 
+extern void OutScreen(char * str, ...);
+
 extern char jam_by_crc;
 extern int linkmsgs;
 extern unsigned long areaOldSize;
@@ -51,12 +53,29 @@ static unsigned long sq3_file_size(const char * base)
     return sum;
 }
 
+static int sq3_check_supported(const s_area * area)
+{
+    if((MsgSupportedTypes() & MSGTYPE_SQLITE) == 0)
+    {
+        OutScreen("\nError: area '%s' uses SQLite (.sq3), which is not supported in this build of smapi.\n",
+                  area && area->areaName ? area->areaName : "");
+        return 0;
+    }
+
+    return 1;
+}
+
 unsigned int Sq3SortArea(s_area * area)
 {
     HAREA mh;
     dword min_lr = 0;
     dword max_lr = 0;
     unsigned int sorted = 0;
+
+    if(!sq3_check_supported(area))
+    {
+        return 0;
+    }
 
     mh = MsgOpenArea((byte *)area->fileName, MSGAREA_NORMAL, MSGTYPE_SQLITE);
 
@@ -81,6 +100,11 @@ void Sq3PurgeArea(s_area * area, long * oldmsgs, long * purged)
 
     *oldmsgs = 0;
     *purged  = 0;
+
+    if(!sq3_check_supported(area))
+    {
+        return;
+    }
 
     mh = MsgOpenArea((byte *)area->fileName, MSGAREA_NORMAL, MSGTYPE_SQLITE);
 
@@ -157,6 +181,13 @@ void Sq3PackArea(s_area * area)
 {
     HAREA mh;
 
+    if(!sq3_check_supported(area))
+    {
+        areaOldSize = 0;
+        areaNewSize = 0;
+        return;
+    }
+
     areaOldSize = sq3_file_size(area->fileName);
     areaNewSize = areaOldSize;
     mh          = MsgOpenArea((byte *)area->fileName, MSGAREA_NORMAL, MSGTYPE_SQLITE);
@@ -193,6 +224,12 @@ void Sq3LinkArea(s_area * area)
     sq3_link_node_t * nodes;
 
     linkmsgs = 0;
+
+    if(!sq3_check_supported(area))
+    {
+        return;
+    }
+
     mh       = MsgOpenArea((byte *)area->fileName, MSGAREA_NORMAL, MSGTYPE_SQLITE);
 
     if(!mh)
