@@ -35,13 +35,13 @@ static unsigned long sq3_file_size(const char * base)
         return 0;
     }
 
-    snprintf(path, cap, "%s%s", base, EXT_SQ3FILE);
+    sprintf(path, "%s%s", base, EXT_SQ3FILE);
     if(stat(path, &sb) == 0)
     {
         sum += (unsigned long)sb.st_size;
     }
 
-    snprintf(path, cap, "%s.sq3-wal", base);
+    sprintf(path, "%s.sq3-wal", base);
     if(stat(path, &sb) == 0)
     {
         sum += (unsigned long)sb.st_size;
