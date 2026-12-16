@@ -425,24 +425,32 @@ int main(int argc, char * argv[])
             }
             else
             {
-                if(what & 0x04)
+                if(InitSmapi(config) != 0)
                 {
-                    sortAreas(config);
+                    OutScreen("\nError!\n\tMsgOpenApi open error\n\n");
+                    ret = 1;
                 }
-
-                if(what & 0x08)
+                else
                 {
-                    linkAreas(config);
-                }
+                    if(what & 0x04)
+                    {
+                        sortAreas(config);
+                    }
 
-                if(what & 0x01)
-                {
-                    purgeAreas(config);
-                }
+                    if(what & 0x08)
+                    {
+                        linkAreas(config);
+                    }
 
-                if(what & 0x02)
-                {
-                    packAreas(config);
+                    if(what & 0x01)
+                    {
+                        purgeAreas(config);
+                    }
+
+                    if(what & 0x02)
+                    {
+                        packAreas(config);
+                    }
                 }
             }
 

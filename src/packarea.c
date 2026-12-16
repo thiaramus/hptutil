@@ -49,6 +49,7 @@
 #include <squish.h>
 #include <hptutil.h>
 #include <packarea.h>
+#include <sq3util.h>
 
 unsigned long oldmsgs;
 unsigned long areaOldSize, areaNewSize;
@@ -654,7 +655,13 @@ void packArea(s_area * area)
             }
             else
             {
-                if((area->msgbType & MSGTYPE_SDM) == MSGTYPE_SDM)
+                if((area->msgbType & MSGTYPE_SQLITE) == MSGTYPE_SQLITE)
+                {
+                    OutScreen("is SQLite ... ");
+                    Sq3PackArea(area);
+                    make = 1;
+                }
+                else if((area->msgbType & MSGTYPE_SDM) == MSGTYPE_SDM)
                 {
                     OutScreen("is MSG ... ");
                 }

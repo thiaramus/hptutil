@@ -49,6 +49,7 @@
 #include <squish.h>
 #include <hptutil.h>
 #include <linkarea.h>
+#include <sq3util.h>
 
 /* --------------------------SQUISH sector ON------------------------------- */
 
@@ -540,7 +541,13 @@ void purgeArea(s_area * area, long * oldmsgs, long * purged)
             }
             else
             {
-                if((area->msgbType & MSGTYPE_SDM) == MSGTYPE_SDM)
+                if((area->msgbType & MSGTYPE_SQLITE) == MSGTYPE_SQLITE)
+            {
+                OutScreen("is SQLite ... ");
+                Sq3PurgeArea(area, oldmsgs, purged);
+                make = 1;
+            }
+            else if((area->msgbType & MSGTYPE_SDM) == MSGTYPE_SDM)
                 {
                     OutScreen("is MSG ... ");
                     /* MsgPurgeArea(area, oldmsgs, purged); */

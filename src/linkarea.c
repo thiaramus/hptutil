@@ -49,6 +49,7 @@
 #include <squish.h>
 #include <hptutil.h>
 #include <linkarea.h>
+#include <sq3util.h>
 
 
 int linkmsgs;
@@ -670,7 +671,13 @@ void linkArea(s_area * area)
             }
             else
             {
-                if((area->msgbType & MSGTYPE_SDM) == MSGTYPE_SDM)
+                if((area->msgbType & MSGTYPE_SQLITE) == MSGTYPE_SQLITE)
+                {
+                    OutScreen("is SQLite ... ");
+                    Sq3LinkArea(area);
+                    make = (jam_by_crc) ? 2 : 1;
+                }
+                else if((area->msgbType & MSGTYPE_SDM) == MSGTYPE_SDM)
                 {
                     OutScreen("is MSG ... ");
                 }

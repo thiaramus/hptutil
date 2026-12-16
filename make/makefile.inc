@@ -29,13 +29,13 @@ H_DIR	= ../h/
 
 # Header files
 HEADERS	= $(H)cvsdate.h $(H)fixarea.h $(H)hptutil.h $(H)jam.h $(H)linkarea.h \
-	  $(H)packarea.h $(H)purgearea.h $(H)sortarea.h $(H)squish.h \
-	  $(H)undelete.h
+	  $(H)packarea.h $(H)purgearea.h $(H)sortarea.h $(H)sq3util.h \
+	  $(H)squish.h $(H)undelete.h
 
 # Object files (please sort list to easy check by human)
 OBJS	= $(O)sortarea$(_OBJ) $(O)purgearea$(_OBJ) $(O)packarea$(_OBJ) \
 	  $(O)linkarea$(_OBJ) $(O)fixarea$(_OBJ) $(O)undelete$(_OBJ) \
-	  $(O)hptutil$(_OBJ)
+	  $(O)sq3util$(_OBJ) $(O)hptutil$(_OBJ)
 
 
 # Binary file(s) to build from sources

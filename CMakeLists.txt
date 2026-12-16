@@ -67,6 +67,7 @@ ADD_EXECUTABLE(hptutil
   src/sortarea.c
   src/undelete.c
   src/packarea.c
+  src/sq3util.c
   src/hptutil.c
 )
 target_link_libraries(hptutil ${fidoconfig_LIB} ${smapi_LIB} ${husky_LIB})
